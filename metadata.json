@@ -1,0 +1,6 @@
+{
+  "name": "Jatt AI Dukaan",
+  "description": "Mobile-first, 100% client-side AI Business Poster, Flyer & Video Ad Maker for Pakistani & Indian shopkeepers and creators.",
+  "requestFramePermissions": ["microphone"],
+  "majorCapabilities": []
+}
