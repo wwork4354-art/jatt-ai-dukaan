@@ -1,6 +1,6 @@
 import React, { useRef, useState } from 'react';
 import { ImagePlus, Mic, Music, Square, Trash2, Volume2, Wand2 } from 'lucide-react';
-import type { MusicTrackId, VoiceLang } from '../types/dukaan';
+import type { MusicTrackId, VoiceLang } from '../types/shop';
 import { COMMERCIAL_TRACKS, synthesizeCommercialTrack } from '../utils/adMusicSynth';
 
 interface VideoStudioPanelProps {

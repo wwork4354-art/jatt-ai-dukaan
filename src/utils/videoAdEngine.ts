@@ -1,4 +1,4 @@
-import type { BackgroundTheme, MusicTrackId, PosterConfig } from '../types/dukaan';
+import type { BackgroundTheme, MusicTrackId, PosterConfig } from '../types/shop';
 import { synthesizeCommercialTrack } from './adMusicSynth';
 import { getAspectDimensions, renderPosterCanvas } from './posterRenderer';
 

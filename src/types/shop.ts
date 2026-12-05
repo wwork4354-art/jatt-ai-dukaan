@@ -19,6 +19,9 @@ export type MusicTrackId = 'none' | 'dhol_pop' | 'tech_pulse' | 'boutique_lounge
 
 export type VoiceLang = 'ur-PK' | 'hi-IN' | 'en-PK';
 
+export type PaymentPlanId = 'starter' | 'pro';
+export type PaymentStatus = 'PENDING_APPROVAL' | 'APPROVED' | 'REJECTED';
+
 export interface BackgroundTheme {
   id: string;
   name: string;
@@ -77,24 +80,33 @@ export interface ShopTemplate {
 
 export interface DeviceQuota {
   deviceId: string;
-  firstSeenDate: string;
-  postersExported: number;
-  videosExported: number;
-  maxFreePosters: number;
-  freePostersLeft: number | null; // null = Pro unlimited
+  userName?: string;
+  whatsappNumber?: string;
+  freePreviewsUsed: number;
+  maxFreePreviews: number;
+  freePreviewsLeft: number;
+  credits: number;
   isPro: boolean;
   proExpiresAt: number | null;
+  canDownloadHd: boolean;
+  isBlocked: boolean;
+  blockReason: string | null;
 }
 
 export interface VipPayment {
   id: string;
   deviceId: string;
-  shopName: string;
+  userName: string;
+  whatsappNumber: string;
+  senderAccount: string;
   method: 'JazzCash' | 'EasyPaisa';
-  tid: string;
-  senderLast4: string;
+  plan: PaymentPlanId;
   amountPkr: number;
-  status: 'Pending' | 'Approved' | 'Rejected';
+  creditsGranted: number;
+  tid: string;
+  screenshotUrl: string;
+  status: PaymentStatus;
   createdAt: string;
   reviewedAt?: string;
+  userBlocked?: boolean;
 }

@@ -1,4 +1,4 @@
-import type { BackgroundTheme, ShopTemplate } from '../types/dukaan';
+import type { BackgroundTheme, ShopTemplate } from '../types/shop';
 
 export const BG_THEMES: BackgroundTheme[] = [
   {
@@ -79,7 +79,6 @@ export const BG_THEMES: BackgroundTheme[] = [
     cardSurface: 'rgba(255,255,255,0.1)',
     pattern: 'radial',
   },
-  // Pro Themes (7 - 22)
   {
     id: 'mughal-maroon',
     name: 'Mughal Maroon Gold',
@@ -290,7 +289,6 @@ export const BG_THEMES: BackgroundTheme[] = [
   },
 ];
 
-// Generate crisp SVG Data URL for Academy/Tuition crest so all 7 categories have zero broken images
 export const ACADEMY_CREST_SVG = `data:image/svg+xml;utf8,${encodeURIComponent(
   `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 400">
     <rect width="400" height="400" rx="48" fill="#ffffff"/>

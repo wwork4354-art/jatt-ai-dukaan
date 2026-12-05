@@ -6,8 +6,8 @@ import type {
   LanguageMode,
   PosterConfig,
   ProductFrameStyle,
-} from '../types/dukaan';
-import { BG_THEMES, URDU_QUICK_PHRASES } from '../data/dukaanTemplates';
+} from '../types/shop';
+import { BG_THEMES, URDU_QUICK_PHRASES } from '../data/shopTemplates';
 
 interface PosterEditorPanelProps {
   config: PosterConfig;

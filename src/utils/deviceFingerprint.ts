@@ -1,4 +1,4 @@
-const DEVICE_KEY = 'jm_device_id_v1';
+const DEVICE_KEY = 'jatt_shop_device_v1';
 
 function hashString(input: string): string {
   let h1 = 0xdeadbeef;
@@ -22,10 +22,10 @@ function getCanvasSignature(): string {
     if (!ctx) return 'no-canvas';
     ctx.textBaseline = 'top';
     ctx.font = '14px sans-serif';
-    ctx.fillStyle = '#e11d48';
+    ctx.fillStyle = '#047857';
     ctx.fillRect(10, 5, 60, 20);
     ctx.fillStyle = '#0f172a';
-    ctx.fillText('JattMatch-FP', 14, 10);
+    ctx.fillText('JattAIShop-FP', 14, 10);
     return canvas.toDataURL().slice(-48);
   } catch {
     return 'canvas-err';
@@ -46,7 +46,6 @@ function writeCookie(name: string, value: string): void {
 }
 
 export function getDeviceFingerprint(): string {
-  // Check existing persisted device token across storage layers
   const existing =
     localStorage.getItem(DEVICE_KEY) ||
     sessionStorage.getItem(DEVICE_KEY) ||
@@ -59,7 +58,6 @@ export function getDeviceFingerprint(): string {
     return existing;
   }
 
-  // Deterministic hardware/browser signal hash so clearing localStorage doesn't easily reset device
   const signals = [
     navigator.userAgent,
     navigator.language,
@@ -69,7 +67,7 @@ export function getDeviceFingerprint(): string {
     getCanvasSignature(),
   ].join('|');
 
-  const computed = `jm_${hashString(signals)}_${hashString(signals.split('').reverse().join(''))}`;
+  const computed = `jas_${hashString(signals)}_${hashString(signals.split('').reverse().join(''))}`;
   localStorage.setItem(DEVICE_KEY, computed);
   sessionStorage.setItem(DEVICE_KEY, computed);
   writeCookie(DEVICE_KEY, computed);

@@ -1,5 +1,5 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { Crown, Film, Image, ShieldCheck } from 'lucide-react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Ban, Crown, Film, Image } from 'lucide-react';
 import type {
   DeviceQuota,
   LanguageMode,
@@ -7,10 +7,10 @@ import type {
   PosterConfig,
   ShopCategoryId,
   VoiceLang,
-} from './types/dukaan';
-import { BG_THEMES, SHOP_TEMPLATES } from './data/dukaanTemplates';
+} from './types/shop';
+import { BG_THEMES, SHOP_TEMPLATES } from './data/shopTemplates';
 import { getDeviceFingerprint } from './utils/deviceFingerprint';
-import { dukaanApi } from './services/dukaanApi';
+import { shopApi } from './services/shopApi';
 import { getAspectDimensions, renderPosterCanvas } from './utils/posterRenderer';
 import { exportAnimatedVideoAd, loadImageElement } from './utils/videoAdEngine';
 import { PosterPreview } from './components/PosterPreview';
@@ -58,7 +58,12 @@ export default function App() {
   const [activeMode, setActiveMode] = useState<'poster' | 'video'>('poster');
   const [config, setConfig] = useState<PosterConfig>(() => buildInitialConfig('mobile', 'en'));
   const [quota, setQuota] = useState<DeviceQuota | null>(null);
+  const [previewLocked, setPreviewLocked] = useState(false);
+  const [hasPendingPayment, setHasPendingPayment] = useState(false);
   const [toast, setToast] = useState<{ type: 'ok' | 'warn'; text: string } | null>(null);
+
+  // Stealth 5-tap logo counter
+  const tapTimesRef = useRef<number[]>([]);
 
   // Video Studio State
   const [videoDuration, setVideoDuration] = useState<10 | 15>(10);
@@ -82,8 +87,15 @@ export default function App() {
 
   const refreshQuota = useCallback(async () => {
     try {
-      const q = await dukaanApi.fetchQuota(deviceId);
+      const [q, payments] = await Promise.all([
+        shopApi.fetchQuota(deviceId),
+        shopApi.fetchMyPayments(deviceId),
+      ]);
       setQuota(q);
+      if (q.canDownloadHd) {
+        setPreviewLocked(false);
+      }
+      setHasPendingPayment(payments.some((p) => p.status === 'PENDING_APPROVAL'));
     } catch {
       // Non-blocking
     }
@@ -93,12 +105,51 @@ export default function App() {
     void refreshQuota();
   }, [refreshQuota]);
 
+  // Consume the 1 free watermarked preview on initial generation if unused
+  useEffect(() => {
+    if (!quota) return;
+    if (!quota.canDownloadHd && quota.freePreviewsUsed === 0) {
+      void shopApi.consumeFreePreview(deviceId).then((res) => {
+        setQuota(res.quota);
+      });
+    }
+  }, [quota, deviceId]);
+
+  // Poll automatically while user has a PENDING_APPROVAL payment so HD access unlocks seamlessly
+  useEffect(() => {
+    if (!hasPendingPayment) return;
+    const id = setInterval(() => {
+      void refreshQuota();
+    }, 8000);
+    return () => clearInterval(id);
+  }, [hasPendingPayment, refreshQuota]);
+
   const activeTheme = useMemo(
     () => BG_THEMES.find((t) => t.id === config.themeId) ?? BG_THEMES[0],
     [config.themeId]
   );
 
-  const handleSelectCategory = (categoryId: ShopCategoryId) => {
+  // Stealth 5-tap logo trigger (within 2.5 seconds)
+  const handleLogoTap = () => {
+    const now = Date.now();
+    tapTimesRef.current = [...tapTimesRef.current.filter((t) => now - t < 2500), now];
+    if (tapTimesRef.current.length >= 5) {
+      tapTimesRef.current = [];
+      setShowAdminModal(true);
+    }
+  };
+
+  const handleSelectCategory = async (categoryId: ShopCategoryId) => {
+    if (quota && !quota.canDownloadHd) {
+      const res = await shopApi.consumeFreePreview(deviceId);
+      setQuota(res.quota);
+      if (!res.ok) {
+        setPreviewLocked(true);
+        setShowProModal(true);
+        return;
+      }
+    }
+
     const tpl = SHOP_TEMPLATES.find((t) => t.id === categoryId) ?? SHOP_TEMPLATES[0];
     const preset = tpl.presets[config.langMode];
     setConfig((prev) => ({
@@ -156,10 +207,10 @@ export default function App() {
   };
 
   const handleDownloadPoster = async (processedImgUrl: string) => {
-    const res = await dukaanApi.consumeExport(deviceId, 'poster');
+    const res = await shopApi.consumeExport(deviceId, 'poster');
     setQuota(res.quota);
     if (!res.ok) {
-      showToast('warn', res.error || 'Free poster limit reached.');
+      showToast('warn', res.error || 'Paid Credits or Pro Plan required.');
       setShowProModal(true);
       return;
     }
@@ -174,19 +225,19 @@ export default function App() {
 
       const img = await loadImageElement(processedImgUrl).catch(() => null);
       renderPosterCanvas(ctx, width, height, config, activeTheme, {
-        includeWatermark: !res.quota.isPro,
+        includeWatermark: false,
         images: img ? [img] : [],
       });
 
       const link = document.createElement('a');
-      link.download = `jatt-ai-dukaan-${config.categoryId}-${config.aspect.replace(':', 'x')}.png`;
+      link.download = `jatt-ai-shop-${config.categoryId}-${config.aspect.replace(':', 'x')}.png`;
       link.href = canvas.toDataURL('image/png');
       link.click();
       showToast(
         'ok',
         res.quota.isPro
-          ? 'HD Watermark-Free Poster downloaded!'
-          : `Poster downloaded (${res.quota.freePostersLeft ?? 0} free trial left today).`
+          ? 'Jatt AI Shop HD Poster downloaded!'
+          : `Jatt AI Shop HD Poster downloaded! (${res.quota.credits} credits remaining)`
       );
     } catch {
       showToast('warn', 'Failed to render HD PNG poster.');
@@ -194,10 +245,10 @@ export default function App() {
   };
 
   const handleExportVideo = async (processedImgUrl: string) => {
-    const check = await dukaanApi.consumeExport(deviceId, 'video');
+    const check = await shopApi.consumeExport(deviceId, 'video');
     setQuota(check.quota);
     if (!check.ok) {
-      showToast('warn', check.error || 'Video export requires Pro Shopkeeper (Rs. 300/mo).');
+      showToast('warn', check.error || 'Paid Credits or Pro Plan required.');
       setShowProModal(true);
       return;
     }
@@ -211,17 +262,17 @@ export default function App() {
         durationSec: videoDuration,
         musicTrack,
         recordedVoiceBuffer,
-        includeWatermark: !check.quota.isPro,
+        includeWatermark: false,
         onProgress: setVideoProgress,
       });
 
       const url = URL.createObjectURL(blob);
       const link = document.createElement('a');
       link.href = url;
-      link.download = `jatt-dukaan-ad-${videoDuration}s.${extension}`;
+      link.download = `jatt-ai-shop-ad-${videoDuration}s.${extension}`;
       link.click();
       setTimeout(() => URL.revokeObjectURL(url), 5000);
-      showToast('ok', `${videoDuration}s Promo Video Ad exported!`);
+      showToast('ok', `Jatt AI Shop ${videoDuration}s Promo Video exported!`);
     } catch (err: unknown) {
       showToast('warn', err instanceof Error ? err.message : 'Video export failed.');
     } finally {
@@ -236,18 +287,58 @@ export default function App() {
     setVoiceScript(tpl.presets[key].voiceScript);
   };
 
+  // Remote Account Suspension Lock Screen
+  if (quota?.isBlocked) {
+    return (
+      <div className="min-h-screen bg-[#F8F7F4] flex items-center justify-center p-4">
+        <div className="max-w-md w-full bg-white rounded-3xl border border-rose-200 p-8 text-center shadow-sm space-y-4">
+          <button
+            type="button"
+            onClick={handleLogoTap}
+            className="font-display text-lg font-extrabold text-slate-900 select-none"
+          >
+            Jatt AI Shop
+          </button>
+          <div className="w-14 h-14 rounded-2xl bg-rose-50 text-rose-600 flex items-center justify-center mx-auto">
+            <Ban className="w-7 h-7" />
+          </div>
+          <h1 className="font-display text-2xl font-bold text-slate-900">Account Suspended</h1>
+          <p className="text-sm text-slate-600 leading-relaxed">
+            {quota.blockReason || 'Your device access has been suspended by Admin.'}
+          </p>
+          <p className="text-xs text-slate-400 font-mono-tabular">
+            Device Ref: {deviceId.slice(0, 14)}
+          </p>
+        </div>
+
+        {showAdminModal && (
+          <AdminModal
+            onClose={() => setShowAdminModal(false)}
+            onQuotaUpdated={() => void refreshQuota()}
+          />
+        )}
+      </div>
+    );
+  }
+
   return (
-    <div className="min-h-screen flex flex-col bg-[#F8F7F4] text-slate-900">
-      {/* Clean 3-Zone Top Bar */}
+    <div
+      onContextMenu={(e) => {
+        if (!quota?.canDownloadHd) e.preventDefault();
+      }}
+      className="min-h-screen flex flex-col bg-[#F8F7F4] text-slate-900"
+    >
+      {/* Clean 3-Zone Top Bar (Stealth Admin hidden on 5 rapid logo taps) */}
       <header className="sticky top-0 z-30 bg-white/95 backdrop-blur-md border-b border-slate-200/80">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 h-14 sm:h-16 flex items-center justify-between gap-4 sm:gap-8">
-          {/* Zone 1: Single text element Brand wordmark */}
-          <a
-            href="#top"
-            className="font-display text-lg sm:text-xl font-extrabold tracking-tight text-slate-900 whitespace-nowrap shrink-0"
+          {/* Zone 1: Single text element Brand wordmark (5 rapid taps opens Stealth Admin) */}
+          <button
+            type="button"
+            onClick={handleLogoTap}
+            className="font-display text-lg sm:text-xl font-extrabold tracking-tight text-slate-900 whitespace-nowrap shrink-0 select-none text-left"
           >
-            Jatt AI Dukaan
-          </a>
+            Jatt AI Shop
+          </button>
 
           {/* Zone 2: Studio Mode Switcher */}
           <nav className="hidden sm:flex items-center gap-1 p-1 bg-slate-100 rounded-xl">
@@ -288,7 +379,13 @@ export default function App() {
             }`}
           >
             <Crown className={`w-3.5 h-3.5 ${quota?.isPro ? 'text-emerald-700' : 'text-amber-400'}`} />
-            <span>{quota?.isPro ? 'Pro Active' : 'Pro · Rs. 300/mo'}</span>
+            <span>
+              {quota?.isPro
+                ? 'Pro Active'
+                : (quota?.credits ?? 0) > 0
+                  ? `${quota?.credits} HD Credits`
+                  : 'Buy Credits / Pro'}
+            </span>
           </button>
         </div>
 
@@ -319,6 +416,13 @@ export default function App() {
         </div>
       </header>
 
+      {/* Pending Payment Status Banner */}
+      {hasPendingPayment && !quota?.canDownloadHd && (
+        <div className="bg-amber-50 border-b border-amber-200 px-4 py-2.5 text-center text-xs text-amber-900 font-medium">
+          Payment verification in progress (PENDING_APPROVAL) · HD access unlocks automatically once verified.
+        </div>
+      )}
+
       {/* Toast Feedback */}
       {toast && (
         <div
@@ -342,7 +446,7 @@ export default function App() {
               1-Click Shop Category Templates
             </h1>
             <span className="text-xs text-slate-500 hidden sm:inline">
-              Zero paid APIs · Instant Urdu &amp; English Canvas Engine
+              1 Free Watermarked Preview · Unlock HD from Rs. 100
             </span>
           </div>
           <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-1">
@@ -352,7 +456,7 @@ export default function App() {
                 <button
                   key={tpl.id}
                   type="button"
-                  onClick={() => handleSelectCategory(tpl.id)}
+                  onClick={() => void handleSelectCategory(tpl.id)}
                   className={`min-h-[44px] px-4 py-2 rounded-2xl text-xs font-semibold border transition-colors whitespace-nowrap shrink-0 ${
                     active
                       ? 'bg-emerald-700 text-white border-emerald-700 shadow-sm'
@@ -368,7 +472,6 @@ export default function App() {
 
         {/* Responsive 2-Column Studio Grid */}
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-          {/* Preview Stage (First on Mobile for instant visual feedback, Sticky Right on Desktop) */}
           <div className="lg:col-span-5 lg:order-2 lg:sticky lg:top-20">
             <PosterPreview
               config={config}
@@ -381,6 +484,7 @@ export default function App() {
               voiceLang={voiceLang}
               isExportingVideo={isExportingVideo}
               videoProgress={videoProgress}
+              previewLocked={previewLocked}
               onAspectChange={(aspect) => setConfig((prev) => ({ ...prev, aspect }))}
               onDownloadPoster={(url) => void handleDownloadPoster(url)}
               onExportVideo={(url) => void handleExportVideo(url)}
@@ -388,7 +492,6 @@ export default function App() {
             />
           </div>
 
-          {/* Controls Panel */}
           <div className="lg:col-span-7 lg:order-1">
             {activeMode === 'poster' ? (
               <PosterEditorPanel
@@ -425,21 +528,16 @@ export default function App() {
         </div>
       </main>
 
-      {/* Quiet Footer with JazzCash/EasyPaisa Info & Admin Portal */}
+      {/* Quiet Footer (No Admin Button) */}
       <footer className="border-t border-slate-200/80 bg-white mt-8">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 py-4 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-slate-500">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 py-4 flex flex-col sm:flex-row items-center justify-between gap-2 text-xs text-slate-500">
           <div>
-            Jatt AI Dukaan · 100% Client-Side Poster &amp; Video Ad Studio · JazzCash / EasyPaisa:{' '}
+            Jatt AI Shop · Business Poster &amp; Video Ad Studio
+          </div>
+          <div>
+            JazzCash / EasyPaisa Support:{' '}
             <span className="font-mono-tabular font-semibold text-slate-700">03214383976</span>
           </div>
-          <button
-            type="button"
-            onClick={() => setShowAdminModal(true)}
-            className="min-h-[36px] px-3 rounded-lg text-slate-600 hover:text-slate-900 hover:bg-slate-100 inline-flex items-center gap-1.5 font-medium transition-colors"
-          >
-            <ShieldCheck className="w-3.5 h-3.5" />
-            <span>Admin Portal</span>
-          </button>
         </div>
       </footer>
 
@@ -450,6 +548,7 @@ export default function App() {
           quota={quota}
           onClose={() => setShowProModal(false)}
           onRefreshQuota={() => void refreshQuota()}
+          onPaymentSubmitted={() => setHasPendingPayment(true)}
         />
       )}
 

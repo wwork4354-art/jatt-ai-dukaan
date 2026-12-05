@@ -1,4 +1,4 @@
-import type { BackgroundTheme, PosterAspect, PosterConfig } from '../types/dukaan';
+import type { BackgroundTheme, PosterAspect, PosterConfig } from '../types/shop';
 
 export function getAspectDimensions(
   aspect: PosterAspect,
@@ -202,7 +202,7 @@ export function renderPosterCanvas(
   ctx.fillStyle = theme.textPrimary;
   ctx.textAlign = isLandscape ? 'left' : 'center';
   const shopX = isLandscape ? padX : width / 2;
-  ctx.fillText(config.shopName || 'My Dukaan', shopX, topY, width * (isLandscape ? 0.48 : 0.84));
+  ctx.fillText(config.shopName || 'My Shop', shopX, topY, width * (isLandscape ? 0.48 : 0.84));
   ctx.restore();
 
   // Animated / Styled Offer Badge
@@ -486,16 +486,32 @@ export function renderPosterCanvas(
   ctx.fillText(config.address, footerX + footerW / 2, footerY + footerH * 0.72, footerW * 0.92);
   ctx.restore();
 
-  // 7. Free Tier Watermark (ONLY when includeWatermark === true)
+  // 7. Strict Unpaid Preview Watermark (Large Diagonal Repeating Across Center)
   if (includeWatermark) {
     ctx.save();
-    const wmFs = Math.round(Math.min(width, height) * 0.019);
-    ctx.font = `600 ${wmFs}px 'Plus Jakarta Sans', sans-serif`;
-    ctx.fillStyle = theme.textPrimary;
-    ctx.globalAlpha = 0.52;
-    ctx.textAlign = 'right';
-    ctx.textBaseline = 'bottom';
-    ctx.fillText('Jatt AI Dukaan · Free Trial', width - width * 0.045, height - height * 0.012);
+    ctx.translate(width / 2, height / 2);
+    ctx.rotate(-Math.PI / 5);
+
+    const wmFs = Math.max(24, Math.round(Math.min(width, height) * 0.052));
+    ctx.font = `800 ${wmFs}px 'Outfit', sans-serif`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+
+    const label = 'UNPAID PREVIEW - JATT AI SHOP';
+    const stepX = Math.round(ctx.measureText(label).width * 1.18);
+    const stepY = Math.round(wmFs * 3.1);
+    const span = Math.max(width, height) * 1.4;
+
+    for (let y = -span; y <= span; y += stepY) {
+      const rowOffset = Math.abs(Math.round(y / stepY)) % 2 === 1 ? stepX * 0.5 : 0;
+      for (let x = -span; x <= span; x += stepX) {
+        ctx.lineWidth = Math.max(3, Math.round(wmFs * 0.08));
+        ctx.strokeStyle = 'rgba(15, 23, 42, 0.38)';
+        ctx.strokeText(label, x + rowOffset, y);
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.42)';
+        ctx.fillText(label, x + rowOffset, y);
+      }
+    }
     ctx.restore();
   }
 

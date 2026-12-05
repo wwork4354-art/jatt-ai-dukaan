@@ -1,4 +1,4 @@
-import type { MusicTrackId } from '../types/dukaan';
+import type { MusicTrackId } from '../types/shop';
 
 export interface MusicTrackMeta {
   id: MusicTrackId;
