@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Ban, Crown, Film, Image } from 'lucide-react';
+import { Ban, ChevronDown, ChevronUp, Crown, Film, Image } from 'lucide-react';
 import type {
   DeviceQuota,
   LanguageMode,
@@ -40,7 +40,7 @@ function buildInitialConfig(categoryId: ShopCategoryId, langMode: LanguageMode =
     priceTag: preset.priceTag,
     oldPrice: preset.oldPrice,
     badgeText: preset.badgeText,
-    badgeStyle: 'gold',
+    badgeStyle: tpl.defaultBadgeStyle,
     phone: '0321-4383976',
     address: preset.address,
     productImageUrl: tpl.defaultImageUrl,
@@ -84,6 +84,7 @@ export default function App() {
   const [videoProgress, setVideoProgress] = useState(0);
 
   // Modals & PWA State
+  const [expandCategories, setExpandCategories] = useState(false);
   const [showProModal, setShowProModal] = useState(false);
   const [showAdminModal, setShowAdminModal] = useState(false);
   const [showInstallGuide, setShowInstallGuide] = useState(false);
@@ -176,23 +177,15 @@ export default function App() {
     }
   };
 
-  const handleSelectCategory = async (categoryId: ShopCategoryId) => {
-    if (quota && !quota.canDownloadHd) {
-      const res = await shopApi.consumeFreePreview(deviceId);
-      setQuota(res.quota);
-      if (!res.ok) {
-        setPreviewLocked(true);
-        setShowProModal(true);
-        return;
-      }
-    }
-
+  const handleSelectCategory = (categoryId: ShopCategoryId) => {
     const tpl = SHOP_TEMPLATES.find((t) => t.id === categoryId) ?? SHOP_TEMPLATES[0];
     const preset = tpl.presets[config.langMode];
+    setPreviewLocked(false);
     setConfig((prev) => ({
       ...prev,
       categoryId: tpl.id,
       themeId: tpl.defaultThemeId,
+      badgeStyle: tpl.defaultBadgeStyle,
       shopName: preset.shopName,
       headline: preset.headline,
       subHeadline: preset.subHeadline,
@@ -215,6 +208,8 @@ export default function App() {
       shopName: preset.shopName,
       headline: preset.headline,
       subHeadline: preset.subHeadline,
+      priceTag: preset.priceTag,
+      oldPrice: preset.oldPrice,
       badgeText: preset.badgeText,
       address: preset.address,
     }));
@@ -480,31 +475,66 @@ export default function App() {
 
       {/* Main Studio Content */}
       <main id="top" className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 py-5 sm:py-6 space-y-5">
-        {/* 7 Shop Category Templates Strip */}
+        {/* 22 Shop Category Templates Strip / Expandable Mobile Grid */}
         <section aria-label="Shop categories">
-          <div className="flex items-center justify-between mb-2">
+          <div className="flex items-center justify-between gap-2 mb-2.5">
             <h1 className="font-display text-sm font-bold text-slate-800">
-              1-Click Shop Category Templates
+              1-Click Shop Category Templates ({SHOP_TEMPLATES.length})
             </h1>
-            <span className="text-xs text-slate-500 hidden sm:inline">
-              1 Free Watermarked Preview · Unlock HD from Rs. 100
-            </span>
+            <div className="flex items-center gap-2">
+              <span className="text-xs text-slate-500 hidden sm:inline">
+                1 Free Watermarked Preview · Unlock HD from Rs. 100
+              </span>
+              <button
+                type="button"
+                onClick={() => setExpandCategories((v) => !v)}
+                className="sm:hidden min-h-[36px] px-2.5 py-1 rounded-xl border border-slate-200 bg-white text-xs font-semibold text-slate-700 inline-flex items-center gap-1 whitespace-nowrap shrink-0"
+              >
+                <span>{expandCategories ? 'Compact Strip' : `Show All ${SHOP_TEMPLATES.length}`}</span>
+                {expandCategories ? (
+                  <ChevronUp className="w-3.5 h-3.5" />
+                ) : (
+                  <ChevronDown className="w-3.5 h-3.5" />
+                )}
+              </button>
+            </div>
           </div>
-          <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-1">
+
+          <div
+            className={
+              expandCategories
+                ? 'grid grid-cols-2 gap-2 sm:flex sm:flex-wrap'
+                : 'grid grid-rows-2 grid-flow-col auto-cols-max gap-2 overflow-x-auto no-scrollbar pb-1.5 sm:flex sm:flex-wrap sm:overflow-visible sm:pb-0'
+            }
+          >
             {SHOP_TEMPLATES.map((tpl) => {
               const active = config.categoryId === tpl.id;
+              const tplTheme = BG_THEMES.find((t) => t.id === tpl.defaultThemeId) ?? BG_THEMES[0];
               return (
                 <button
                   key={tpl.id}
                   type="button"
-                  onClick={() => void handleSelectCategory(tpl.id)}
-                  className={`min-h-[44px] px-4 py-2 rounded-2xl text-xs font-semibold border transition-colors whitespace-nowrap shrink-0 ${
+                  onClick={() => handleSelectCategory(tpl.id)}
+                  className={`min-h-[44px] px-3.5 py-2 rounded-2xl text-xs font-semibold border transition-colors whitespace-nowrap shrink-0 inline-flex items-center gap-2 min-w-0 ${
                     active
                       ? 'bg-emerald-700 text-white border-emerald-700 shadow-sm'
                       : 'bg-white text-slate-700 border-slate-200 hover:border-slate-300 hover:bg-slate-50'
                   }`}
                 >
-                  {tpl.label}
+                  <span
+                    className="w-2.5 h-2.5 rounded-[3px] shrink-0 border border-black/15"
+                    style={{
+                      background: `linear-gradient(135deg, ${tplTheme.bgStart}, ${tplTheme.accent})`,
+                    }}
+                    aria-hidden="true"
+                  />
+                  <span className="truncate">
+                    {expandCategories
+                      ? config.langMode === 'ur'
+                        ? tpl.urduLabel
+                        : tpl.label
+                      : `${tpl.label} · ${tpl.urduLabel}`}
+                  </span>
                 </button>
               );
             })}

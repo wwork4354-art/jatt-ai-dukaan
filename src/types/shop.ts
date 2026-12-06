@@ -5,7 +5,22 @@ export type ShopCategoryId =
   | 'realestate'
   | 'salon'
   | 'grocery'
-  | 'academy';
+  | 'academy'
+  | 'medical'
+  | 'bakery'
+  | 'shoes'
+  | 'jewelry'
+  | 'tailor'
+  | 'hardware'
+  | 'solar'
+  | 'auto'
+  | 'furniture'
+  | 'meat'
+  | 'fruits'
+  | 'bookstore'
+  | 'gym'
+  | 'travel'
+  | 'custom';
 
 export type PosterAspect = '9:16' | '1:1' | '16:9';
 
@@ -60,9 +75,12 @@ export interface PosterConfig {
 export interface ShopTemplate {
   id: ShopCategoryId;
   label: string;
+  urduLabel: string;
   shortLabel: string;
   defaultThemeId: string;
+  defaultBadgeStyle: BadgeStyle;
   defaultImageUrl: string;
+  urduQuickPhrases: string[];
   presets: Record<
     LanguageMode,
     {

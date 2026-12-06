@@ -7,7 +7,7 @@ import type {
   PosterConfig,
   ProductFrameStyle,
 } from '../types/shop';
-import { BG_THEMES, URDU_QUICK_PHRASES } from '../data/shopTemplates';
+import { BG_THEMES, SHOP_TEMPLATES } from '../data/shopTemplates';
 
 interface PosterEditorPanelProps {
   config: PosterConfig;
@@ -24,6 +24,9 @@ export const PosterEditorPanel: React.FC<PosterEditorPanelProps> = ({
   onLanguageSwitch,
   onUploadProductPhoto,
 }) => {
+  const activeTemplate =
+    SHOP_TEMPLATES.find((t) => t.id === config.categoryId) ?? SHOP_TEMPLATES[0];
+
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (file) onUploadProductPhoto(file);
@@ -67,19 +70,24 @@ export const PosterEditorPanel: React.FC<PosterEditorPanelProps> = ({
           </div>
         </div>
 
-        {/* One-tap Urdu Headlines */}
+        {/* One-tap Category-Specific Urdu Headlines */}
         <div>
-          <span className="block text-xs font-medium text-slate-500 mb-2">
-            Tap to apply Urdu headline:
-          </span>
+          <div className="flex items-center justify-between gap-2 mb-2">
+            <span className="text-xs font-medium text-slate-500">
+              Tap to apply {activeTemplate.shortLabel} Urdu headline:
+            </span>
+            <span dir="rtl" className="text-xs font-semibold text-emerald-700">
+              {activeTemplate.urduLabel}
+            </span>
+          </div>
           <div className="flex flex-wrap gap-2">
-            {URDU_QUICK_PHRASES.map((phrase) => (
+            {activeTemplate.urduQuickPhrases.map((phrase) => (
               <button
                 key={phrase}
                 type="button"
                 dir="rtl"
                 onClick={() => onChange({ headline: phrase })}
-                className="min-h-[36px] px-3 py-1 rounded-xl border border-slate-200 bg-slate-50 hover:bg-emerald-50 hover:border-emerald-300 text-xs font-semibold text-slate-800 transition-colors"
+                className="min-h-[38px] px-3 py-1.5 rounded-xl border border-slate-200 bg-slate-50 hover:bg-emerald-50 hover:border-emerald-300 text-xs font-semibold text-slate-800 transition-colors"
               >
                 {phrase}
               </button>
