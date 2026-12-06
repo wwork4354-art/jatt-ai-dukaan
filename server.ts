@@ -223,10 +223,28 @@ function verifyPassword(secret: string, stored: AdminPinHash): boolean {
   return crypto.timingSafeEqual(candidate, target);
 }
 
-function getLockScope(req: Request): string {
+function sanitizeDeviceId(raw: unknown): string | null {
+  if (typeof raw !== "string") return null;
+  const cleaned = raw.trim().replace(/[^a-zA-Z0-9_-]/g, "");
+  if (cleaned.length < 6 || cleaned.length > 128) return null;
+  return cleaned;
+}
+
+function getLockScopes(req: Request, rawDeviceId?: unknown): string[] {
   const fwd = req.headers["x-forwarded-for"];
   const ip = typeof fwd === "string" ? fwd.split(",")[0].trim() : req.socket.remoteAddress || "local";
-  return `admin:${ip}`;
+  const scopes = [`admin:${ip}`];
+  const cleanDeviceId = sanitizeDeviceId(rawDeviceId);
+  if (cleanDeviceId) {
+    scopes.unshift(`admin:dev:${cleanDeviceId}`);
+  }
+  return scopes;
+}
+
+function getConfiguredEnvPasswords(): string[] {
+  return [process.env.ADMIN_PASSWORD?.trim(), process.env.ADMIN_PASSWORD_BACKUP?.trim()].filter(
+    (p): p is string => Boolean(p)
+  );
 }
 
 async function getAdminLock(scopeKey: string): Promise<AdminLockRecord> {
@@ -270,6 +288,23 @@ async function saveAdminLock(scopeKey: string, lock: AdminLockRecord): Promise<v
   }
   store.adminLocks[scopeKey] = lock;
   saveStore();
+}
+
+async function getStrictestAdminLock(scopes: string[]): Promise<AdminLockRecord> {
+  const records = await Promise.all(scopes.map((s) => getAdminLock(s)));
+  let failedAttempts = 0;
+  let lockedUntil: number | null = null;
+  for (const rec of records) {
+    if (rec.failedAttempts > failedAttempts) failedAttempts = rec.failedAttempts;
+    if (rec.lockedUntil && (!lockedUntil || rec.lockedUntil > lockedUntil)) {
+      lockedUntil = rec.lockedUntil;
+    }
+  }
+  return { failedAttempts, lockedUntil };
+}
+
+async function saveAdminLockForScopes(scopes: string[], lock: AdminLockRecord): Promise<void> {
+  await Promise.all(scopes.map((s) => saveAdminLock(s, lock)));
 }
 
 function requireAdmin(req: Request, res: Response, next: NextFunction): void {
@@ -597,9 +632,9 @@ async function startServer() {
     });
   });
 
-  // 3. Stealth Admin Auth (Master Password from env or claimed, 3 wrong attempts -> 24h lockout)
+  // 3. Stealth Admin Auth (Master Password from env or claimed, 3 wrong attempts -> 24h device lockout)
   app.get("/api/admin/status", async (req, res) => {
-    const envConfigured = Boolean(process.env.ADMIN_PASSWORD?.trim());
+    const envConfigured = getConfiguredEnvPasswords().length > 0;
     let claimed = Boolean(store.adminPasswordHash);
     if (supabase) {
       const { data } = await supabase
@@ -610,7 +645,8 @@ async function startServer() {
       claimed = Boolean(data?.password_hash);
     }
 
-    const lock = await getAdminLock(getLockScope(req));
+    const scopes = getLockScopes(req, req.query.deviceId);
+    const lock = await getStrictestAdminLock(scopes);
     res.json({
       envConfigured,
       claimed,
@@ -620,7 +656,7 @@ async function startServer() {
   });
 
   app.post("/api/admin/claim", async (req, res) => {
-    if (process.env.ADMIN_PASSWORD?.trim()) {
+    if (getConfiguredEnvPasswords().length > 0) {
       res.status(403).json({ error: "Admin password is already set in Secrets." });
       return;
     }
@@ -661,33 +697,37 @@ async function startServer() {
   });
 
   app.post("/api/admin/auth", async (req, res) => {
-    const scopeKey = getLockScope(req);
-    const lock = await getAdminLock(scopeKey);
+    const { password, deviceId } = req.body as { password?: string; deviceId?: string };
+    const scopes = getLockScopes(req, deviceId);
+    const lock = await getStrictestAdminLock(scopes);
     const now = Date.now();
 
     if (lock.lockedUntil && lock.lockedUntil > now) {
       res.status(429).json({
-        error: "Too many incorrect attempts. Admin access locked for 24 hours.",
+        error: "Too many incorrect attempts. Admin access locked on this device for 24 hours.",
         lockedUntil: lock.lockedUntil,
         attemptsRemaining: 0,
       });
       return;
     }
 
-    const { password } = req.body as { password?: string };
     if (typeof password !== "string" || !password.trim()) {
       res.status(400).json({ error: "Master Password is required." });
       return;
     }
 
     const submitted = password.trim();
-    const envPassword = process.env.ADMIN_PASSWORD?.trim();
+    const envPasswords = getConfiguredEnvPasswords();
     let valid = false;
 
-    if (envPassword) {
-      const a = crypto.createHash("sha256").update(submitted).digest();
-      const b = crypto.createHash("sha256").update(envPassword).digest();
-      valid = crypto.timingSafeEqual(a, b);
+    if (envPasswords.length > 0) {
+      const submittedDigest = crypto.createHash("sha256").update(submitted).digest();
+      for (const candidateEnv of envPasswords) {
+        const targetDigest = crypto.createHash("sha256").update(candidateEnv).digest();
+        if (crypto.timingSafeEqual(submittedDigest, targetDigest)) {
+          valid = true;
+        }
+      }
     } else if (supabase) {
       const { data } = await supabase
         .from("shop_admin_security")
@@ -710,12 +750,12 @@ async function startServer() {
     if (!valid) {
       const nextAttempts = lock.failedAttempts + 1;
       const lockedUntil = nextAttempts >= MAX_ADMIN_ATTEMPTS ? now + ADMIN_LOCKOUT_MS : null;
-      await saveAdminLock(scopeKey, { failedAttempts: nextAttempts, lockedUntil });
+      await saveAdminLockForScopes(scopes, { failedAttempts: nextAttempts, lockedUntil });
       const remaining = Math.max(0, MAX_ADMIN_ATTEMPTS - nextAttempts);
 
       res.status(lockedUntil ? 429 : 401).json({
         error: lockedUntil
-          ? "3 wrong attempts detected. Admin Panel locked for 24 hours."
+          ? "3 wrong attempts detected. Admin Panel locked on this device for 24 hours."
           : `Incorrect Master Password. ${remaining} attempt${remaining === 1 ? "" : "s"} remaining before 24h lock.`,
         lockedUntil,
         attemptsRemaining: remaining,
@@ -724,7 +764,7 @@ async function startServer() {
     }
 
     // Reset failed attempts on success
-    await saveAdminLock(scopeKey, { failedAttempts: 0, lockedUntil: null });
+    await saveAdminLockForScopes(scopes, { failedAttempts: 0, lockedUntil: null });
     res.json({ token: issueAdminToken() });
   });
 

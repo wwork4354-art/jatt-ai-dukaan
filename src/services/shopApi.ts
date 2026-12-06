@@ -74,8 +74,9 @@ export const shopApi = {
     return data.payments;
   },
 
-  async getAdminStatus(): Promise<AdminStatusResponse> {
-    const res = await fetch('/api/admin/status');
+  async getAdminStatus(deviceId?: string): Promise<AdminStatusResponse> {
+    const query = deviceId ? `?deviceId=${encodeURIComponent(deviceId)}` : '';
+    const res = await fetch(`/api/admin/status${query}`);
     return (await res.json()) as AdminStatusResponse;
   },
 
@@ -90,11 +91,11 @@ export const shopApi = {
     return data.token;
   },
 
-  async loginAdmin(password: string): Promise<string> {
+  async loginAdmin(password: string, deviceId?: string): Promise<string> {
     const res = await fetch('/api/admin/auth', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ password }),
+      body: JSON.stringify({ password, deviceId }),
     });
     const data = (await res.json()) as {
       token?: string;

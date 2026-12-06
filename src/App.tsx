@@ -18,6 +18,13 @@ import { PosterEditorPanel } from './components/PosterEditorPanel';
 import { VideoStudioPanel } from './components/VideoStudioPanel';
 import { ProModal } from './components/ProModal';
 import { AdminModal } from './components/AdminModal';
+import { usePWAInstall } from './hooks/usePWAInstall';
+import {
+  HeaderInstallButton,
+  InstallGuideModal,
+  MobileInstallBanner,
+  OfflineIndicator,
+} from './components/PWAInstallUI';
 
 function buildInitialConfig(categoryId: ShopCategoryId, langMode: LanguageMode = 'en'): PosterConfig {
   const tpl = SHOP_TEMPLATES.find((t) => t.id === categoryId) ?? SHOP_TEMPLATES[0];
@@ -76,9 +83,39 @@ export default function App() {
   const [isExportingVideo, setIsExportingVideo] = useState(false);
   const [videoProgress, setVideoProgress] = useState(0);
 
-  // Modals
+  // Modals & PWA State
   const [showProModal, setShowProModal] = useState(false);
   const [showAdminModal, setShowAdminModal] = useState(false);
+  const [showInstallGuide, setShowInstallGuide] = useState(false);
+  const [bannerDismissed, setBannerDismissed] = useState(() => {
+    try {
+      return sessionStorage.getItem('jatt_shop_install_dismissed') === '1';
+    } catch {
+      return false;
+    }
+  });
+  const pwa = usePWAInstall();
+
+  const handleInstallClick = async () => {
+    if (pwa.isInstallable) {
+      const result = await pwa.install();
+      if (result === 'accepted') {
+        setBannerDismissed(true);
+        showToast('ok', 'Jatt AI Shop installed! Open it anytime from your Home Screen.');
+      }
+      return;
+    }
+    setShowInstallGuide(true);
+  };
+
+  const handleDismissBanner = () => {
+    setBannerDismissed(true);
+    try {
+      sessionStorage.setItem('jatt_shop_install_dismissed', '1');
+    } catch {
+      // Ignore storage error
+    }
+  };
 
   const showToast = useCallback((type: 'ok' | 'warn', text: string) => {
     setToast({ type, text });
@@ -129,10 +166,10 @@ export default function App() {
     [config.themeId]
   );
 
-  // Stealth 5-tap logo trigger (within 2.5 seconds)
+  // Stealth 5-tap logo trigger (within 3 seconds)
   const handleLogoTap = () => {
     const now = Date.now();
-    tapTimesRef.current = [...tapTimesRef.current.filter((t) => now - t < 2500), now];
+    tapTimesRef.current = [...tapTimesRef.current.filter((t) => now - t < 3000), now];
     if (tapTimesRef.current.length >= 5) {
       tapTimesRef.current = [];
       setShowAdminModal(true);
@@ -313,6 +350,7 @@ export default function App() {
 
         {showAdminModal && (
           <AdminModal
+            deviceId={deviceId}
             onClose={() => setShowAdminModal(false)}
             onQuotaUpdated={() => void refreshQuota()}
           />
@@ -368,25 +406,28 @@ export default function App() {
             </button>
           </nav>
 
-          {/* Zone 3: Single Primary Action CTA */}
-          <button
-            type="button"
-            onClick={() => setShowProModal(true)}
-            className={`min-h-[40px] px-3.5 sm:px-4 py-2 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 ${
-              quota?.isPro
-                ? 'bg-emerald-50 text-emerald-800 border border-emerald-200 hover:bg-emerald-100'
-                : 'bg-slate-900 text-white hover:bg-slate-800'
-            }`}
-          >
-            <Crown className={`w-3.5 h-3.5 ${quota?.isPro ? 'text-emerald-700' : 'text-amber-400'}`} />
-            <span>
-              {quota?.isPro
-                ? 'Pro Active'
-                : (quota?.credits ?? 0) > 0
-                  ? `${quota?.credits} HD Credits`
-                  : 'Buy Credits / Pro'}
-            </span>
-          </button>
+          {/* Zone 3: Install App & Buy Credits / Pro Actions */}
+          <div className="flex items-center gap-2 shrink-0">
+            <HeaderInstallButton pwa={pwa} onTriggerInstall={() => void handleInstallClick()} />
+            <button
+              type="button"
+              onClick={() => setShowProModal(true)}
+              className={`min-h-[40px] px-3 sm:px-4 py-2 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 ${
+                quota?.isPro
+                  ? 'bg-emerald-50 text-emerald-800 border border-emerald-200 hover:bg-emerald-100'
+                  : 'bg-slate-900 text-white hover:bg-slate-800'
+              }`}
+            >
+              <Crown className={`w-3.5 h-3.5 ${quota?.isPro ? 'text-emerald-700' : 'text-amber-400'}`} />
+              <span>
+                {quota?.isPro
+                  ? 'Pro Active'
+                  : (quota?.credits ?? 0) > 0
+                    ? `${quota?.credits} HD Credits`
+                    : 'Buy Credits / Pro'}
+              </span>
+            </button>
+          </div>
         </div>
 
         {/* Mobile Mode Switcher Row */}
@@ -554,10 +595,24 @@ export default function App() {
 
       {showAdminModal && (
         <AdminModal
+          deviceId={deviceId}
           onClose={() => setShowAdminModal(false)}
           onQuotaUpdated={() => void refreshQuota()}
         />
       )}
+
+      {showInstallGuide && (
+        <InstallGuideModal pwa={pwa} onClose={() => setShowInstallGuide(false)} />
+      )}
+
+      <MobileInstallBanner
+        pwa={pwa}
+        dismissed={bannerDismissed}
+        onInstall={() => void handleInstallClick()}
+        onContinueWebsite={handleDismissBanner}
+      />
+
+      <OfflineIndicator isOnline={pwa.isOnline} />
     </div>
   );
 }

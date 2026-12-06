@@ -12,12 +12,42 @@ import {
 import type { DeviceQuota, VipPayment } from '../types/shop';
 import { shopApi, type AdminStatusResponse } from '../services/shopApi';
 
+const ADMIN_DEVICE_LOCK_KEY = 'jatt_shop_admin_lock_until';
+
+function readLocalAdminLockUntil(): number | null {
+  try {
+    const raw = localStorage.getItem(ADMIN_DEVICE_LOCK_KEY);
+    if (!raw) return null;
+    const ts = Number(raw);
+    if (!Number.isFinite(ts) || ts <= Date.now()) {
+      localStorage.removeItem(ADMIN_DEVICE_LOCK_KEY);
+      return null;
+    }
+    return ts;
+  } catch {
+    return null;
+  }
+}
+
+function writeLocalAdminLockUntil(ts: number | null): void {
+  try {
+    if (ts && ts > Date.now()) {
+      localStorage.setItem(ADMIN_DEVICE_LOCK_KEY, String(ts));
+    } else {
+      localStorage.removeItem(ADMIN_DEVICE_LOCK_KEY);
+    }
+  } catch {
+    // Ignore storage error
+  }
+}
+
 interface AdminModalProps {
+  deviceId: string;
   onClose: () => void;
   onQuotaUpdated: () => void;
 }
 
-export const AdminModal: React.FC<AdminModalProps> = ({ onClose, onQuotaUpdated }) => {
+export const AdminModal: React.FC<AdminModalProps> = ({ deviceId, onClose, onQuotaUpdated }) => {
   const [status, setStatus] = useState<AdminStatusResponse | null>(null);
   const [token, setToken] = useState<string | null>(null); // In-memory only
   const [password, setPassword] = useState('');
@@ -29,8 +59,22 @@ export const AdminModal: React.FC<AdminModalProps> = ({ onClose, onQuotaUpdated 
   const [previewShot, setPreviewShot] = useState<string | null>(null);
 
   useEffect(() => {
-    void shopApi.getAdminStatus().then(setStatus);
-  }, []);
+    void shopApi.getAdminStatus(deviceId).then((serverStatus) => {
+      const localLock = readLocalAdminLockUntil();
+      const effectiveLock =
+        serverStatus.lockedUntil && serverStatus.lockedUntil > Date.now()
+          ? Math.max(serverStatus.lockedUntil, localLock ?? 0)
+          : localLock;
+      if (effectiveLock && effectiveLock > Date.now()) {
+        writeLocalAdminLockUntil(effectiveLock);
+      }
+      setStatus({
+        ...serverStatus,
+        lockedUntil: effectiveLock,
+        attemptsRemaining: effectiveLock ? 0 : serverStatus.attemptsRemaining,
+      });
+    });
+  }, [deviceId]);
 
   const loadDashboard = async (authToken: string) => {
     setLoading(true);
@@ -48,19 +92,32 @@ export const AdminModal: React.FC<AdminModalProps> = ({ onClose, onQuotaUpdated 
 
   const handleAuthSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    const localLock = readLocalAdminLockUntil();
+    if (localLock && localLock > Date.now()) {
+      setError('3 wrong attempts detected. Admin Panel locked for 24 hours on this device.');
+      setStatus((prev) =>
+        prev ? { ...prev, lockedUntil: localLock, attemptsRemaining: 0 } : prev
+      );
+      return;
+    }
+
     setError(null);
     setLoading(true);
     try {
       const needsClaim = status && !status.envConfigured && !status.claimed;
       const issuedToken = needsClaim
         ? await shopApi.claimAdminPassword(password)
-        : await shopApi.loginAdmin(password);
+        : await shopApi.loginAdmin(password, deviceId);
+      writeLocalAdminLockUntil(null);
       setToken(issuedToken);
       setPassword('');
       await loadDashboard(issuedToken);
     } catch (err: unknown) {
       const eObj = err as Error & { lockedUntil?: number | null; attemptsRemaining?: number };
       setError(eObj.message || 'Authentication failed.');
+      if (eObj.lockedUntil && eObj.lockedUntil > Date.now()) {
+        writeLocalAdminLockUntil(eObj.lockedUntil);
+      }
       if (eObj.lockedUntil !== undefined || eObj.attemptsRemaining !== undefined) {
         setStatus((prev) =>
           prev
